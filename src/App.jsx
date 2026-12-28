@@ -14,8 +14,11 @@ import {
 // Without the two VITE_ variables the app runs as a local demo.
 // ============================================================================
 
-const SUPABASE_URL = (import.meta.env?.VITE_SUPABASE_URL || '').replace(/\/+$/, '');
-const SUPABASE_ANON_KEY = import.meta.env?.VITE_SUPABASE_ANON_KEY || '';
+const RAW_SUPABASE_URL = (import.meta.env?.VITE_SUPABASE_URL || '').trim();
+const SUPABASE_URL = RAW_SUPABASE_URL
+  .replace(/\/+$/, '')
+  .replace(/\/(rest|auth)\/v1$/i, '');
+const SUPABASE_ANON_KEY = (import.meta.env?.VITE_SUPABASE_ANON_KEY || '').trim();
 const CLOUD_ENABLED = Boolean(SUPABASE_URL && SUPABASE_ANON_KEY);
 const SESSION_KEY = 'gbi_supabase_session_v2';
 
@@ -45,11 +48,16 @@ const toSession = (data) => ({
 const apiError = (status, data) => {
   const err = new Error(data?.error_description || data?.msg || data?.message || `Request failed (${status}).`);
   err.status = status;
+  err.code = data?.code || '';
   return err;
 };
 
+const isMissingTableError = (err) =>
+  err?.status === 404 || err?.code === 'PGRST205' || err?.code === '42P01';
+
 const authRequest = async (path, body, { method = 'POST', token } = {}) => {
-  const res = await fetch(`${SUPABASE_URL}/auth/v1/${path}`, {
+  const cleanPath = String(path || '').replace(/^\/+/, '');
+  const res = await fetch(`${SUPABASE_URL}/auth/v1/${cleanPath}`, {
     method,
     headers: { apikey: SUPABASE_ANON_KEY, 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
     body: body ? JSON.stringify(body) : undefined,
@@ -83,7 +91,8 @@ const freshSession = async () => {
 
 const restRequest = async (path, { method = 'GET', body } = {}) => {
   const session = await freshSession();
-  const res = await fetch(`${SUPABASE_URL}/rest/v1/${path}`, {
+  const cleanPath = String(path || '').replace(/^\/+/, '');
+  const res = await fetch(`${SUPABASE_URL}/rest/v1/${cleanPath}`, {
     method,
     headers: {
       apikey: SUPABASE_ANON_KEY,
@@ -170,8 +179,22 @@ const billingRequest = async (path, body) => {
 const CURRENCY_MAP = {
   ZAR: { symbol: 'R', locale: 'en-ZA', name: 'South African Rand (ZAR)' },
   USD: { symbol: '$', locale: 'en-US', name: 'US Dollar (USD)' },
-  GBP: { symbol: '£', locale: 'en-GB', name: 'British Pound (GBP)' },
   EUR: { symbol: '€', locale: 'en-IE', name: 'Euro (EUR)' },
+  GBP: { symbol: '£', locale: 'en-GB', name: 'British Pound (GBP)' },
+  BWP: { symbol: 'P', locale: 'en-BW', name: 'Botswana Pula (BWP)' },
+  NAD: { symbol: 'N$', locale: 'en-NA', name: 'Namibian Dollar (NAD)' },
+  KES: { symbol: 'KSh', locale: 'en-KE', name: 'Kenyan Shilling (KES)' },
+  NGN: { symbol: '₦', locale: 'en-NG', name: 'Nigerian Naira (NGN)' },
+  GHS: { symbol: 'GH₵', locale: 'en-GH', name: 'Ghanaian Cedi (GHS)' },
+  INR: { symbol: '₹', locale: 'en-IN', name: 'Indian Rupee (INR)' },
+  AED: { symbol: 'AED', locale: 'en-AE', name: 'UAE Dirham (AED)' },
+  CAD: { symbol: 'CA$', locale: 'en-CA', name: 'Canadian Dollar (CAD)' },
+  AUD: { symbol: 'A$', locale: 'en-AU', name: 'Australian Dollar (AUD)' },
+  NZD: { symbol: 'NZ$', locale: 'en-NZ', name: 'New Zealand Dollar (NZD)' },
+  CHF: { symbol: 'CHF', locale: 'de-CH', name: 'Swiss Franc (CHF)' },
+  JPY: { symbol: '¥', locale: 'ja-JP', name: 'Japanese Yen (JPY)' },
+  CNY: { symbol: '¥', locale: 'zh-CN', name: 'Chinese Yuan (CNY)' },
+  SGD: { symbol: 'S$', locale: 'en-SG', name: 'Singapore Dollar (SGD)' },
 };
 
 const toCents = (amount) => {
@@ -676,7 +699,7 @@ function Workspace({ cloud }) {
     { id: 'aud-1', at: todaySASTISO(), actor: 'owner', action: 'SEED_DEMO', entity: 'workspace', summary: 'Initialized integer-cent ledger with issue snapshots.' },
   ] : []);
 
-  const [selectedInvoiceId, setSelectedInvoiceId] = useState(INITIAL_INVOICES[0].id);
+  const [selectedInvoiceId, setSelectedInvoiceId] = useState(demo ? INITIAL_INVOICES[0].id : '');
   const [isEditingInvoice, setIsEditingInvoice] = useState(false);
   const [printAdjDoc, setPrintAdjDoc] = useState(null); // { invoice, adj }
   const [paymentModalInvoice, setPaymentModalInvoice] = useState(null);
@@ -1100,7 +1123,6 @@ function Workspace({ cloud }) {
   };
 
   // CRUD helpers for Customers, Products, Expenses, Quotes, Job Cards
-  // Use the chosen customer, or the first one if the form still holds an old id
   const pickCustomer = (id) => (customers.some((c) => c.id === id && !c.archived) ? id : customers.find((c) => !c.archived)?.id);
 
   const saveCustomer = (e) => {
@@ -1345,7 +1367,6 @@ function Workspace({ cloud }) {
   };
 
   // ---------- Projects, sites, retainers ----------
-  // Billing the same thing twice opens the first invoice instead of making another
   const billOnce = (record, setList, list, key, description, cents) => {
     const existing = (record.billed || {})[key];
     if (existing && invoices.some((i) => i.id === existing)) {
@@ -1500,11 +1521,68 @@ function Workspace({ cloud }) {
             </div>
           </div>
           <div className="grid md:grid-cols-2 gap-6">
-            <div className="bg-white rounded-2xl border border-slate-200 p-6 flex items-center justify-between">
-              <div><div className="font-extrabold text-lg text-[#10264B]">Pro Plan Pricing</div><div className="text-xs text-slate-500">7-day free trial, no adverts. Yearly saves R398.</div></div>
-              <button onClick={() => setAnnualBilling(!annualBilling)} className="px-4 py-2 rounded-lg bg-[#10264B] text-white text-sm font-bold tabular cursor-pointer">
-                {annualBilling ? 'R 1,990 / yr' : 'R 199 / mo'}
-              </button>
+            <div className="bg-white rounded-2xl border border-slate-200 p-6 space-y-5">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <div className="font-extrabold text-lg text-[#10264B]">Pro Plan Pricing</div>
+                  <div className="text-xs text-slate-500">Includes a 7-day free trial. Upgrade to remove all adverts.</div>
+                </div>
+                <div className="inline-flex rounded-lg border border-slate-200 bg-[#F3F6F9] p-1 text-xs font-semibold">
+                  <button
+                    type="button"
+                    onClick={() => setAnnualBilling(false)}
+                    className={`px-3 py-1.5 rounded-md cursor-pointer ${!annualBilling ? 'bg-[#10264B] text-white' : 'text-slate-600'}`}
+                  >
+                    Monthly
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setAnnualBilling(true)}
+                    className={`px-3 py-1.5 rounded-md cursor-pointer ${annualBilling ? 'bg-[#10264B] text-white' : 'text-slate-600'}`}
+                  >
+                    Annual (Save R398)
+                  </button>
+                </div>
+              </div>
+
+              <div className="grid sm:grid-cols-2 gap-4">
+                <div className={`rounded-xl border p-4 space-y-2 ${!annualBilling ? 'border-[#079AA8] bg-cyan-50/40' : 'border-slate-200'}`}>
+                  <div className="text-xs font-bold uppercase text-slate-500">Monthly</div>
+                  <div className="text-2xl font-extrabold text-[#10264B] tabular">R {PRICE_MONTHLY} <span className="text-xs font-medium text-slate-500">/ month</span></div>
+                  <ul className="text-xs text-slate-600 space-y-1">
+                    <li>• Full premium access, ad-free</li>
+                    <li>• Professional invoices, quotes & PDFs</li>
+                    <li>• Monthly recurring billing, cancel anytime</li>
+                  </ul>
+                  <button
+                    type="button"
+                    onClick={() => setAppView('portal')}
+                    className="w-full mt-2 bg-[#10264B] text-white text-xs font-semibold py-2 rounded-lg cursor-pointer"
+                  >
+                    Start 7-Day Free Trial
+                  </button>
+                </div>
+
+                <div className={`rounded-xl border p-4 space-y-2 ${annualBilling ? 'border-[#079AA8] bg-cyan-50/40' : 'border-slate-200'}`}>
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-bold uppercase text-slate-500">Annual</span>
+                    <span className="text-[10px] font-bold uppercase bg-emerald-50 text-emerald-700 border border-emerald-200 px-2 py-0.5 rounded-full">Save R398</span>
+                  </div>
+                  <div className="text-2xl font-extrabold text-[#10264B] tabular">R 1,990 <span className="text-xs font-medium text-slate-500">/ year</span></div>
+                  <ul className="text-xs text-slate-600 space-y-1">
+                    <li>• Same full premium access, ad-free</li>
+                    <li>• Professional invoices, quotes & PDFs</li>
+                    <li>• Annual recurring billing (2 months free)</li>
+                  </ul>
+                  <button
+                    type="button"
+                    onClick={() => setAppView('portal')}
+                    className="w-full mt-2 bg-[#079AA8] text-white text-xs font-semibold py-2 rounded-lg cursor-pointer"
+                  >
+                    Start 7-Day Free Trial
+                  </button>
+                </div>
+              </div>
             </div>
             <div className="space-y-2">
               {faqs.map((f, i) => (
@@ -1772,9 +1850,18 @@ function Workspace({ cloud }) {
                       <div className="font-semibold text-[#10264B]">Reason: {printAdjDoc.adj.reason}</div>
                     </div>
                     <div className="ml-auto w-72 space-y-1.5 text-xs tabular">
-                      <div className="flex justify-between"><span>Net Adjustment</span><span>{formatCents(printAdjDoc.adj.netCents || 0, settings.currency)}</span></div>
-                      <div className="flex justify-between"><span>VAT Adjustment</span><span>{formatCents(printAdjDoc.adj.vatCents || 0, settings.currency)}</span></div>
-                      <div className="flex justify-between font-extrabold text-sm border-t-2 border-[#10264B] pt-1.5"><span>Gross Note Total</span><span>{formatCents(printAdjDoc.adj.amountCents, settings.currency)}</span></div>
+                      <div className="flex justify-between">
+                        <span>Net Adjustment</span>
+                        <span>{formatCents(printAdjDoc.adj.netCents || 0, (printAdjDoc.invoice.snapshot?.business || settings).currency)}</span>
+                      </div>
+                      <div className="flex justify-between">
+                        <span>VAT Adjustment</span>
+                        <span>{formatCents(printAdjDoc.adj.vatCents || 0, (printAdjDoc.invoice.snapshot?.business || settings).currency)}</span>
+                      </div>
+                      <div className="flex justify-between font-extrabold text-sm border-t-2 border-[#10264B] pt-1.5">
+                        <span>Gross Note Total</span>
+                        <span>{formatCents(printAdjDoc.adj.amountCents, (printAdjDoc.invoice.snapshot?.business || settings).currency)}</span>
+                      </div>
                     </div>
                   </div>
                 </div>
@@ -1802,6 +1889,7 @@ function Workspace({ cloud }) {
                       </thead>
                       <tbody className="divide-y divide-slate-100">
                         {invoices.filter((inv) => (showArchived ? true : !inv.archived)).filter((inv) => !searchQuery || inv.number.toLowerCase().includes(searchQuery.toLowerCase()) || (inv.snapshot?.customer || getCustomer(inv.customerId)).name.toLowerCase().includes(searchQuery.toLowerCase())).map((inv) => {
+                          const invCurrency = inv.snapshot?.business?.currency || settings.currency;
                           const t = calcDocTotalsCents(inv.items, inv.vatRate, effectiveVatMode(inv, inv.snapshot?.business), inv.amountPaidCents, inv.adjustments);
                           return (
                             <tr key={inv.id} className="hover:bg-slate-50">
@@ -1809,8 +1897,8 @@ function Workspace({ cloud }) {
                               <td className="px-4 py-3">{(inv.snapshot?.customer || getCustomer(inv.customerId)).name}</td>
                               <td className="px-4 py-3 text-xs text-slate-500">{formatSADate(inv.dueDate)}</td>
                               <td className="px-4 py-3"><StatusBadge status={deriveInvoiceStatus(inv, t)} /></td>
-                              <td className="px-4 py-3 text-right tabular font-semibold">{formatCents(t.totalCents, settings.currency)}</td>
-                              <td className="px-4 py-3 text-right tabular font-bold text-rose-700">{t.balanceDueCents > 0 ? formatCents(t.balanceDueCents, settings.currency) : '—'}</td>
+                              <td className="px-4 py-3 text-right tabular font-semibold">{formatCents(t.totalCents, invCurrency)}</td>
+                              <td className="px-4 py-3 text-right tabular font-bold text-rose-700">{t.balanceDueCents > 0 ? formatCents(t.balanceDueCents, invCurrency) : '—'}</td>
                               <td className="px-4 py-3 text-right space-x-2">
                                 <button onClick={() => { setSelectedInvoiceId(inv.id); setIsEditingInvoice(true); }} className="text-xs font-semibold text-[#079AA8] hover:underline cursor-pointer">Open</button>
                                 <button onClick={() => toggleArchive(setInvoices, invoices, inv.id, 'Invoice')} className="text-xs text-slate-500 hover:underline cursor-pointer">{inv.archived ? 'Restore' : 'Archive'}</button>
@@ -2703,6 +2791,7 @@ function SignIn({ notice, onSession }) {
 
 function NewPassword({ token, onDone }) {
   const [password, setPassword] = useState('');
+  const [show, setShow] = useState(false);
   const [error, setError] = useState('');
   const submit = async (e) => {
     e.preventDefault();
@@ -2717,7 +2806,10 @@ function NewPassword({ token, onDone }) {
   return (
     <AuthCard title="Choose a new password">
       <form onSubmit={submit} className="space-y-3">
-        <input type="password" autoComplete="new-password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="New password" className={inputClass} />
+        <div className="flex gap-2">
+          <input type={show ? 'text' : 'password'} autoComplete="new-password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="New password" className={inputClass} />
+          <button type="button" onClick={() => setShow(!show)} className="px-3 border border-slate-300 rounded-lg text-xs cursor-pointer">{show ? 'Hide' : 'Show'}</button>
+        </div>
         <button type="submit" className={primaryClass}>Save password</button>
       </form>
       {error && <p role="alert" className="text-sm text-rose-700">{error}</p>}
@@ -2730,6 +2822,7 @@ const STATUS_TEXT = {
   saving: 'Saving...',
   offline: 'Not saved yet. Will retry.',
   conflict: 'Changed on another device',
+  missing_table: 'Cloud table missing (run SQL)',
 };
 
 function CloudWorkspace({ session, onSignedOut }) {
@@ -2756,6 +2849,7 @@ function CloudWorkspace({ session, onSignedOut }) {
       .catch((err) => {
         running.current = null;
         if (err.signedOut) onSignedOut('Please sign in again. Your changes are kept on this device.');
+        else if (isMissingTableError(err)) setStatus('missing_table');
         else if (err.status === 409) setStatus('conflict');
         else {
           setStatus('offline');
@@ -2786,7 +2880,10 @@ function CloudWorkspace({ session, onSignedOut }) {
       } catch (err) {
         if (cancelled) return;
         if (err.signedOut) return onSignedOut('Please sign in again.');
-        if (dataKeys(prefix).length) {
+        if (isMissingTableError(err)) {
+          setStatus('missing_table');
+          setPhase('ready');
+        } else if (dataKeys(prefix).length) {
           setStatus('offline');
           setPhase('ready');
         } else setPhase(err.message);
@@ -2805,7 +2902,7 @@ function CloudWorkspace({ session, onSignedOut }) {
     };
     window.addEventListener('gbi-changed', onChange);
     window.addEventListener('online', save);
-    if (readMeta(prefix).dirty) timer.current = setTimeout(save, 500);
+    if (readMeta(prefix).dirty && status !== 'missing_table') timer.current = setTimeout(save, 500);
     return () => {
       window.removeEventListener('gbi-changed', onChange);
       window.removeEventListener('online', save);
