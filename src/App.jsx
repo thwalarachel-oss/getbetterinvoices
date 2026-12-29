@@ -150,6 +150,8 @@ const PRICE_MONTHLY = 199;
 const PRICE_YEARLY = 1990; // 10 months' price: two months free
 const GRACE_DAYS = 3; // time for a renewal to arrive or be retried
 const DAY_MS = 86400000;
+const FREE_MONTHS = 3; // free period, counted from sign-up
+const FREE_LIMIT_START = Date.parse('2026-12-29T00:00:00+02:00'); // older accounts count from here
 
 const planFor = (row, createdAt) => {
   const paidUntil = row?.current_period_end ? Date.parse(row.current_period_end) : 0;
@@ -157,7 +159,9 @@ const planFor = (row, createdAt) => {
   const grace = row?.status === 'cancelled' ? 0 : GRACE_DAYS * DAY_MS;
   if (paidUntil && paidUntil + grace > Date.now()) return { plan: 'pro', row, paidUntil };
   if (trialEnd > Date.now()) return { plan: 'trial', row, daysLeft: Math.ceil((trialEnd - Date.now()) / DAY_MS) };
-  return { plan: 'free', row };
+  const freeFrom = new Date(Math.max(Date.parse(createdAt) || Date.now(), FREE_LIMIT_START));
+  const freeUntil = new Date(freeFrom).setMonth(freeFrom.getMonth() + FREE_MONTHS);
+  return { plan: freeUntil > Date.now() ? 'free' : 'ended', row, freeUntil };
 };
 
 const billingRequest = async (path, body) => {
@@ -443,20 +447,17 @@ const StatusBadge = ({ status }) => {
   );
 };
 
-const SponsoredBanner = ({ planMode, onUpgrade }) => {
-  if (planMode !== 'free') return null;
+const PlanBanner = ({ planMode, freeUntil, onUpgrade }) => {
+  if (planMode !== 'free' && planMode !== 'ended') return null;
   return (
     <div className="no-print mb-5 rounded-xl border border-slate-200 bg-white px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-xs">
-      <div className="flex items-start sm:items-center gap-3">
-        <span className="shrink-0 inline-flex items-center rounded bg-slate-100 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-slate-500 border border-slate-200">
-          Sponsored
-        </span>
-        <p className="text-xs sm:text-sm text-slate-600">
-          You are on the free plan. <span className="text-slate-400">Never shown on invoices, quotes, or receipts.</span>
-        </p>
-      </div>
+      <p className="text-xs sm:text-sm text-slate-600">
+        {planMode === 'ended'
+          ? 'Your 3 free months have ended. Your records are still here. Upgrade to create new invoices, quotes, sales and job cards.'
+          : `You are on the free plan${freeUntil ? ` until ${formatSADate(new Date(freeUntil).toISOString())}` : ''}.`}
+      </p>
       <button onClick={onUpgrade} className="shrink-0 text-xs font-semibold text-[#079AA8] hover:text-[#10264B] cursor-pointer">
-        Remove ads with Pro →
+        Upgrade to Pro →
       </button>
     </div>
   );
@@ -812,6 +813,13 @@ function Workspace({ cloud }) {
   const plan = cloud ? billing?.plan : planMode;
   const startBilling = (path, body) => billingRequest(path, body).catch((err) => showToast(err.message, 'error'));
   const isOwner = role === 'owner';
+  const freeEnded = () => {
+    if (plan !== 'ended') return false;
+    showToast('Your free months have ended. Upgrade to Pro to create new documents.', 'error');
+    setIsEditingInvoice(false);
+    setPortalTab('settings');
+    return true;
+  };
   const getCustomer = (id) => customers.find((c) => c.id === id) || { name: 'Unknown Customer', contact: '', email: '', phone: '', address: '', vatNo: '' };
 
   const effectiveVatMode = (inv, snap) => {
@@ -921,6 +929,7 @@ function Workspace({ cloud }) {
   // Invoice CRUD & Lifecycle
   const createDraft = (items, opts = {}) => {
     if (!canMutate) return showToast('Accountant role is read-only.', 'error');
+    if (freeEnded()) return;
     const num = allocateNumber('invoice', `INV-${todaySASTISO().slice(0, 4)}-`);
     const issueDate = todaySASTISO();
     const dueDate = addDaysISO(issueDate, 14);
@@ -1006,6 +1015,7 @@ function Workspace({ cloud }) {
       setPortalTab('invoices');
       return showToast(`${quote.number} already converted — opened existing invoice.`);
     }
+    if (freeEnded()) return;
     const num = allocateNumber('invoice', `INV-${todaySASTISO().slice(0, 4)}-`);
     const issueDate = todaySASTISO();
     const newInvId = `inv-${Date.now()}`;
@@ -1033,6 +1043,7 @@ function Workspace({ cloud }) {
       setPortalTab('invoices');
       return showToast(`${jc.jobNo} already converted — opened existing invoice.`);
     }
+    if (freeEnded()) return;
     const num = allocateNumber('invoice', `INV-${todaySASTISO().slice(0, 4)}-`);
     const issueDate = todaySASTISO();
     const newInvId = `inv-${Date.now()}`;
@@ -1185,6 +1196,7 @@ function Workspace({ cloud }) {
   const saveQuote = (e) => {
     e.preventDefault();
     if (!canMutate) return showToast('Read-only role.', 'error');
+    if (!quoteForm.id && freeEnded()) return;
     const customerId = pickCustomer(quoteForm.customerId);
     if (!customerId) return showToast('Add a customer first.', 'error');
     if (quoteForm.id) {
@@ -1216,6 +1228,7 @@ function Workspace({ cloud }) {
   const saveJobCard = (e) => {
     e.preventDefault();
     if (!canMutate) return showToast('Read-only role.', 'error');
+    if (!jobCardForm.id && freeEnded()) return;
     const customerId = pickCustomer(jobCardForm.customerId);
     if (!customerId) return showToast('Add a customer first.', 'error');
     if (jobCardForm.id) {
@@ -1326,6 +1339,7 @@ function Workspace({ cloud }) {
   const completeSale = (method) => {
     if (!canMutate) return showToast('Accountant role is read-only.', 'error');
     if (!cart.length) return;
+    if (freeEnded()) return;
     const short = findStockShortage(cart);
     if (short) return showToast(`Only ${short.stock} of ${short.name} in stock.`, 'error');
     const total = cartTotals.totalCents;
@@ -1525,7 +1539,7 @@ function Workspace({ cloud }) {
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
                   <div className="font-extrabold text-lg text-[#10264B]">Pro Plan Pricing</div>
-                  <div className="text-xs text-slate-500">Includes a 7-day free trial. Upgrade to remove all adverts.</div>
+                  <div className="text-xs text-slate-500">Free for your first 3 months. Pro keeps you creating after that.</div>
                 </div>
                 <div className="inline-flex rounded-lg border border-slate-200 bg-[#F3F6F9] p-1 text-xs font-semibold">
                   <button
@@ -1550,7 +1564,7 @@ function Workspace({ cloud }) {
                   <div className="text-xs font-bold uppercase text-slate-500">Monthly</div>
                   <div className="text-2xl font-extrabold text-[#10264B] tabular">R {PRICE_MONTHLY} <span className="text-xs font-medium text-slate-500">/ month</span></div>
                   <ul className="text-xs text-slate-600 space-y-1">
-                    <li>• Full premium access, ad-free</li>
+                    <li>• Keep creating after your free months</li>
                     <li>• Professional invoices, quotes & PDFs</li>
                     <li>• Monthly recurring billing, cancel anytime</li>
                   </ul>
@@ -1559,7 +1573,7 @@ function Workspace({ cloud }) {
                     onClick={() => setAppView('portal')}
                     className="w-full mt-2 bg-[#10264B] text-white text-xs font-semibold py-2 rounded-lg cursor-pointer"
                   >
-                    Start 7-Day Free Trial
+                    Start free
                   </button>
                 </div>
 
@@ -1570,7 +1584,7 @@ function Workspace({ cloud }) {
                   </div>
                   <div className="text-2xl font-extrabold text-[#10264B] tabular">R 1,990 <span className="text-xs font-medium text-slate-500">/ year</span></div>
                   <ul className="text-xs text-slate-600 space-y-1">
-                    <li>• Same full premium access, ad-free</li>
+                    <li>• Keep creating after your free months</li>
                     <li>• Professional invoices, quotes & PDFs</li>
                     <li>• Annual recurring billing (2 months free)</li>
                   </ul>
@@ -1579,7 +1593,7 @@ function Workspace({ cloud }) {
                     onClick={() => setAppView('portal')}
                     className="w-full mt-2 bg-[#079AA8] text-white text-xs font-semibold py-2 rounded-lg cursor-pointer"
                   >
-                    Start 7-Day Free Trial
+                    Start free
                   </button>
                 </div>
               </div>
@@ -1702,11 +1716,11 @@ function Workspace({ cloud }) {
           <div className="flex items-center gap-2">
             {cloud ? (
               <button onClick={() => { setPortalTab('settings'); setIsEditingInvoice(false); }} className="text-xs font-semibold border border-slate-200 rounded-lg px-2.5 py-1.5 cursor-pointer">
-                {plan === 'pro' ? 'Pro' : plan === 'trial' ? `Trial: ${billing.daysLeft}d left` : plan === 'free' ? 'Upgrade' : 'Plan'}
+                {plan === 'pro' ? 'Pro' : plan === 'trial' ? `Trial: ${billing.daysLeft}d left` : plan === 'free' || plan === 'ended' ? 'Upgrade' : 'Plan'}
               </button>
             ) : (
             <div className="hidden md:flex items-center gap-1 text-xs bg-[#F3F6F9] border border-slate-200 rounded-lg p-1">
-              {['trial', 'pro', 'free'].map((m) => (
+              {['trial', 'pro', 'free', 'ended'].map((m) => (
                 <button key={m} onClick={() => setPlanMode(m)} className={`px-2.5 py-1 rounded-md font-semibold uppercase cursor-pointer ${planMode === m ? 'bg-[#10264B] text-white' : 'text-slate-600'}`}>{m}</button>
               ))}
             </div>
@@ -1721,7 +1735,7 @@ function Workspace({ cloud }) {
           {/* OVERVIEW DASHBOARD */}
           {portalTab === 'overview' && (
             <div className="space-y-6">
-              <SponsoredBanner planMode={plan} onUpgrade={() => (cloud ? setPortalTab('settings') : setPlanMode('pro'))} />
+              <PlanBanner planMode={plan} freeUntil={billing?.freeUntil} onUpgrade={() => (cloud ? setPortalTab('settings') : setPlanMode('pro'))} />
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
                 {[
                   { label: 'Total Invoiced (All-Time)', value: metrics.totalInvoicedCents, sub: `This month: ${formatCents(metrics.monthInvoicedCents, settings.currency)}`, accent: 'border-l-[#10264B]', color: 'text-[#10264B]' },
@@ -2616,12 +2630,13 @@ function Workspace({ cloud }) {
                   <p>
                     {plan === 'pro' && `Pro${billing.row?.status === 'cancelled' ? ' (cancelled)' : ''}. Paid until ${formatSADate(new Date(billing.paidUntil).toISOString())}.`}
                     {plan === 'trial' && `Free trial: ${billing.daysLeft} day(s) left. Subscribing now charges your card today.`}
-                    {plan === 'free' && 'Free plan with adverts.'}
+                    {plan === 'free' && `Free plan until ${formatSADate(new Date(billing.freeUntil).toISOString())}.`}
+                    {plan === 'ended' && 'Your 3 free months have ended. Your records are still available.'}
                     {!plan && 'Checking your plan...'}
                   </p>
                   {billing?.row?.status === 'attention' && <p className="text-rose-700 font-semibold">Your last payment failed. Update your card.</p>}
                   <div className="flex flex-wrap gap-2 text-xs">
-                    {(plan === 'trial' || plan === 'free' || (plan === 'pro' && billing.row?.status === 'cancelled')) && (
+                    {(plan === 'trial' || plan === 'free' || plan === 'ended' || (plan === 'pro' && billing.row?.status === 'cancelled')) && (
                       <>
                         <button onClick={() => startBilling('subscribe', { interval: 'monthly' })} className="bg-[#10264B] text-white px-4 py-2 rounded-lg font-semibold cursor-pointer">R{PRICE_MONTHLY} a month</button>
                         <button onClick={() => startBilling('subscribe', { interval: 'yearly' })} className="bg-[#079AA8] text-white px-4 py-2 rounded-lg font-semibold cursor-pointer">R1,990 a year (save R398)</button>
@@ -2725,9 +2740,9 @@ const AuthCard = ({ title, children }) => (
       <h1 className="text-xl font-extrabold text-[#10264B]">{title}</h1>
       {children}
       <div className="border-t border-slate-200 pt-4 space-y-2 text-xs text-slate-600">
-        <p>Invoices, quotes, stock, expenses and VAT for South African businesses. 7-day free trial, then a free plan with adverts, or Pro from R{PRICE_MONTHLY} a month.</p>
+        <p>Invoices, quotes, stock, expenses and VAT for South African businesses. Free for your first 3 months, then Pro from R{PRICE_MONTHLY} a month.</p>
         <nav className="flex flex-wrap gap-3 font-semibold text-[#079AA8]">
-          {[['pricing', 'Pricing'], ['guides', 'Guides'], ['about', 'About'], ['privacy', 'Privacy'], ['terms', 'Terms']].map(([page, label]) => (
+          {[['pricing', 'Pricing'], ['contact', 'Contact'], ['guides', 'Guides'], ['about', 'About'], ['privacy', 'Privacy'], ['terms', 'Terms']].map(([page, label]) => (
             <a key={page} href={`/${page}.html`}>{label}</a>
           ))}
         </nav>
@@ -2936,7 +2951,7 @@ function CloudWorkspace({ session, onSignedOut }) {
         if (returning && !done && ++tries < 10) wait = setTimeout(load, 3000);
         else if (returning) window.history.replaceState(null, '', window.location.pathname);
       } catch {
-        if (!stopped) setBilling((old) => old || planFor(null, session.user.created_at));
+        if (!stopped) setBilling((old) => old || { plan: undefined, row: null });
       }
     };
     load();
