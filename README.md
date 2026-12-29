@@ -1,16 +1,31 @@
-# React + Vite
+# GetBetterInvoices
 
-This template provides a minimal setup to get React working in Vite with HMR and some Oxlint rules.
+Invoicing for South African businesses. React and Vite, Supabase for sign-in and data, Paystack for subscriptions, hosted on Vercel.
 
-Currently, two official plugins are available:
+## 1. Database
+Run `supabase/setup.sql` in the Supabase SQL Editor.
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+## 2. Vercel environment variables
 
-## React Compiler
+| Name | Where to find it |
+| --- | --- |
+| `VITE_SUPABASE_URL` | Supabase project URL |
+| `VITE_SUPABASE_ANON_KEY` | Supabase anon (public) key |
+| `SUPABASE_SERVICE_ROLE_KEY` | Supabase service role key. Secret: never add `VITE_` to its name |
+| `PAYSTACK_SECRET_KEY` | Paystack secret key |
+| `PAYSTACK_PLAN_MONTHLY` | Code of a R199 monthly plan in Paystack |
+| `PAYSTACK_PLAN_YEARLY` | Code of a R1,990 annual plan in Paystack |
 
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
+Without the two plan codes, customers are charged once and the subscription does not renew.
 
-## Expanding the Oxlint configuration
+Redeploy after changing a variable.
 
-If you are developing a production application, we recommend using TypeScript with type-aware lint rules enabled. Check out the [TS template](https://github.com/vitejs/vite/tree/main/packages/create-vite/template-react-ts) for information on how to integrate TypeScript and Oxlint's TypeScript related rules in your project.
+## 3. Paystack webhook
+In Paystack settings, set the webhook URL to `https://getbetterinvoices.com/api/paystack-webhook`.
+Test and live mode each have their own URL, keys and plans.
+
+## 4. Test before going live
+1. Use Paystack test keys and test plan codes.
+2. Create an account and subscribe from Settings.
+3. Return to the app. Settings should show Pro and a paid-until date.
+4. Use "Change card or cancel" and check that cancelling works.
