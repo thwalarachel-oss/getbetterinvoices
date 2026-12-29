@@ -2724,6 +2724,14 @@ const AuthCard = ({ title, children }) => (
       <BrandLogo showTagline />
       <h1 className="text-xl font-extrabold text-[#10264B]">{title}</h1>
       {children}
+      <div className="border-t border-slate-200 pt-4 space-y-2 text-xs text-slate-600">
+        <p>Invoices, quotes, stock, expenses and VAT for South African businesses. 7-day free trial, then a free plan with adverts, or Pro from R{PRICE_MONTHLY} a month.</p>
+        <nav className="flex flex-wrap gap-3 font-semibold text-[#079AA8]">
+          {[['pricing', 'Pricing'], ['guides', 'Guides'], ['about', 'About'], ['privacy', 'Privacy'], ['terms', 'Terms']].map(([page, label]) => (
+            <a key={page} href={`/${page}.html`}>{label}</a>
+          ))}
+        </nav>
+      </div>
     </div>
   </div>
 );
