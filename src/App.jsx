@@ -8,6 +8,7 @@ import {
   Download, Lock, Send, Copy, Archive, RotateCcw, Edit3, AlertTriangle,
   Upload, Mail, Barcode, Building2, Calendar, Clock
 } from 'lucide-react';
+import Landing from './Landing.jsx';
 
 // ============================================================================
 // SUPABASE: SIGN-IN, TOKEN REFRESH AND CLOUD SAVE
@@ -2755,7 +2756,7 @@ const inputClass = 'w-full border border-slate-300 rounded-lg px-3 py-2 text-sm'
 const primaryClass = 'w-full bg-[#10264B] disabled:opacity-60 text-white py-2.5 rounded-lg text-sm font-semibold cursor-pointer';
 
 function SignIn({ notice, onSession }) {
-  const [mode, setMode] = useState('signin');
+  const [mode, setMode] = useState(notice ? 'signin' : 'signup');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [show, setShow] = useState(false);
@@ -2788,27 +2789,34 @@ function SignIn({ notice, onSession }) {
     }
   };
 
-  const title = mode === 'signup' ? 'Create your account' : mode === 'reset' ? 'Reset your password' : 'Sign in';
+  const title = mode === 'signup' ? 'Start free' : mode === 'reset' ? 'Reset your password' : 'Sign in';
+  const action = mode === 'signup' ? 'Create my account' : mode === 'reset' ? 'Send reset email' : 'Sign in';
   return (
-    <AuthCard title={title}>
-      <form onSubmit={submit} className="space-y-3">
-        <input type="email" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="Email address" className={inputClass} />
+    <Landing logo={<BrandLogo />} prices={{ monthly: PRICE_MONTHLY, yearly: PRICE_YEARLY }} onSignIn={() => { setMode('signin'); setError(''); setMessage(''); }}>
+      <h2>{title}</h2>
+      {mode === 'signup' && <p>3 months free. No card needed.</p>}
+      <form onSubmit={submit}>
+        <label>Email address
+          <input type="email" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} />
+        </label>
         {mode !== 'reset' && (
-          <div className="flex gap-2">
-            <input type={show ? 'text' : 'password'} autoComplete={mode === 'signup' ? 'new-password' : 'current-password'} value={password} onChange={(e) => setPassword(e.target.value)} placeholder="Password" className={inputClass} />
-            <button type="button" onClick={() => setShow(!show)} className="px-3 border border-slate-300 rounded-lg text-xs cursor-pointer">{show ? 'Hide' : 'Show'}</button>
+          <div className="lp-pass">
+            <label>Password
+              <input type={show ? 'text' : 'password'} autoComplete={mode === 'signup' ? 'new-password' : 'current-password'} value={password} onChange={(e) => setPassword(e.target.value)} />
+            </label>
+            <button type="button" style={{ alignSelf: 'end', height: 48 }} onClick={() => setShow(!show)}>{show ? 'Hide' : 'Show'}</button>
           </div>
         )}
-        <button type="submit" disabled={busy} className={primaryClass}>{busy ? 'Working...' : mode === 'reset' ? 'Send reset email' : title}</button>
+        <button type="submit" disabled={busy} className="lp-main">{busy ? 'Working...' : action}</button>
       </form>
-      {error && <p role="alert" className="text-sm text-rose-700">{error}</p>}
-      {message && <p role="status" className="text-sm text-emerald-700">{message}</p>}
-      <div className="flex justify-between text-xs font-semibold text-[#079AA8]">
-        {[['signin', 'Sign in'], ['signup', 'Create account'], ['reset', 'Forgot password']].filter(([m]) => m !== mode).map(([m, label]) => (
-          <button key={m} type="button" onClick={() => { setMode(m); setError(''); setMessage(''); }} className="cursor-pointer">{label}</button>
+      {error && <p role="alert" className="lp-err">{error}</p>}
+      {message && <p role="status" className="lp-ok">{message}</p>}
+      <div className="lp-links">
+        {[['signin', 'I have an account'], ['signup', 'Create an account'], ['reset', 'Forgot password?']].filter(([m]) => m !== mode).map(([m, label]) => (
+          <button key={m} type="button" onClick={() => { setMode(m); setError(''); setMessage(''); }}>{label}</button>
         ))}
       </div>
-    </AuthCard>
+    </Landing>
   );
 }
 
